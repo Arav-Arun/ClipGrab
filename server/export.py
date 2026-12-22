@@ -84,8 +84,9 @@ def export(clip: Path, preset: str) -> Path:
     output = clip.with_name(f"export.{extension}")
     options = [*arguments(seconds), "-y", str(output)]
     result = _ffmpeg("-loglevel", "error", "-i", str(clip), *options)
-    if "Invalid color space" in result.stderr:
+    if "Invalid color" in result.stderr:
         # Some X videos carry a colour tag that ffmpeg refuses. Clear it and try again.
+        # (ffmpeg 7.0, on Vercel, says "Invalid color range" where 7.1 says "color space".)
         untagged = clip.with_name("untagged.mp4")
         _ffmpeg("-i", str(clip), "-c", "copy", "-bsf:v", "h264_metadata=matrix_coefficients=2",
                 str(untagged))  # fmt: skip
