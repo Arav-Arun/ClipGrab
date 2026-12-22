@@ -12,7 +12,7 @@ Platforms like X, Twitch, and Streamable don't let you freely download or clip v
 
 - **Visual trimmer**: the video plays on the page. Drag the two handles on the timeline, or play to a point and click **Mark**. **Play clip** previews exactly what you'll get.
 - **Export presets**: MP4, GIF, MP3, Small (under 10 MB) and vertical 9:16. Each is one ffmpeg command in [`server/export.py`](server/export.py).
-- **Quality picker**: every resolution the site offers, with its file size.
+- **Quality picker**: every resolution the site offers.
 - **Recent clips**: your last six clips, kept in your browser only (no account, nothing stored on the server).
 - **Shareable links**: `clipgrab.aravarun.in/?url=<video link>` opens ClipGrab with the link filled in.
 
@@ -57,8 +57,8 @@ graph LR
 
 | Endpoint | Body | Returns |
 | --- | --- | --- |
-| `POST /api/info` | `{ "url" }` | `platform`, `title`, `uploader`, `thumbnail`, `duration`, `preview` (a playable URL), `qualities` (`height`, `size`) |
-| `POST /api/download` | `{ "url", "start"?, "end"?, "preset"?, "height"? }` | the file. `preset` is `mp4` (default), `gif`, `mp3`, `small` or `vertical`; `height` caps the resolution, e.g. `720` |
+| `POST /api/info` | `{ "url" }` | `platform`, `title`, `uploader`, `thumbnail`, `duration`, `preview` (a playable URL), `qualities` (heights, best first) |
+| `POST /api/download` | `{ "url", "start"?, "end"?, "preset"?, "height"? }` | the file. `preset` is `mp4` (default), `gif`, `mp3`, `small` or `vertical`; `start` and `end` are in seconds; `height` caps the resolution, e.g. `720` |
 | `GET /api/health` | | `{ "ok": true }` |
 
 Errors come back as `{ "error": "message for the user" }` with a 4xx or 5xx status. Interactive docs are at `/api/docs`.

@@ -9,13 +9,13 @@ const RECENT_KEY = "clipgrab:recent";
 let current = { url: "", info: null, request: null };
 
 // 75.4 → "1:15.4", and back again ("1:15.4" → 75.4). Empty or invalid text → null.
-const clock = (s) => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, "0")}`;
+const tenths = (s) => Math.round(s * 10) / 10;
+const clock = (s) => `${Math.floor(tenths(s) / 60)}:${(tenths(s) % 60).toFixed(1).padStart(4, "0")}`;
 const seconds = (text) => {
   if (!text.trim()) return null;
   const value = text.split(":").reduce((total, part) => total * 60 + Number(part), 0);
   return Number.isFinite(value) ? value : null;
 };
-const megabytes = (bytes) => (bytes ? ` · ${(bytes / 2 ** 20).toFixed(1)} MB` : "");
 const preset = () => document.querySelector("[name=preset]:checked").value;
 const NAMES = { mp4: "MP4", gif: "GIF", mp3: "MP3", small: "small MP4", vertical: "9:16 MP4" };
 
@@ -36,13 +36,14 @@ function say(text = "", failed = false) {
 }
 
 // Look the link up as soon as it's pasted, then show the editor for that video.
-async function lookup(force = false) {
+async function lookup() {
   const url = link.value.trim();
-  if (url === current.url && !force) return;
+  if (url === current.url) return;
   current.request?.abort(); // a newer link replaces a lookup that's still running
   current = { url, info: null, request: new AbortController() };
   const { signal } = current.request;
   $("editor").hidden = true;
+  player.pause();
   say(url ? "Looking up the link…" : "");
   if (!url) return;
   try {
@@ -50,7 +51,9 @@ async function lookup(force = false) {
     say();
     show(current.info);
   } catch (error) {
-    if (!signal.aborted) say(error.message, true);
+    if (signal.aborted) return;
+    current.url = null; // so the same link can be tried again
+    say(error.message, true);
   }
 }
 
@@ -62,15 +65,16 @@ function show(info) {
   player.src = info.preview ?? "";
   player.hidden = !info.preview;
 
-  // The timeline needs a length; without one, the start and end boxes still work.
-  const length = info.duration ?? 0;
-  $("timeline").hidden = !length;
-  for (const handle of [from, to]) handle.max = length;
-
-  quality.replaceChildren(
-    ...info.qualities.map(({ height, size }) => new Option(`${height}p${megabytes(size)}`, height)),
-  );
+  quality.replaceChildren(...info.qualities.map((height) => new Option(`${height}p`, height)));
   $("editor").hidden = false;
+  setLength(info.duration ?? 0);
+}
+
+// Fit the timeline to the video and select all of it. Without a length (GIF posts on X don't
+// come with one), the start and end boxes still work, and the player fills it in once it loads.
+function setLength(length) {
+  $("timeline").hidden = !length;
+  from.max = to.max = length;
   setRange(0, length);
 }
 
@@ -92,9 +96,10 @@ const range = () => [seconds(start.value) ?? 0, seconds(end.value) ?? current.in
 
 // The button says what you'll get, and refuses what the server would refuse.
 function update() {
+  if (submit.classList.contains("loading")) return; // one download at a time
   const [a, b] = range();
   const kind = preset();
-  const length = b - a;
+  const length = tenths(b - a);
   const tooLong = kind !== "mp4" && kind !== "mp3" && length > MAX_CONVERT_SECONDS;
   $("quality-row").hidden = kind !== "mp4" || quality.options.length < 2;
   submit.disabled = length <= 0 || tooLong;
@@ -109,13 +114,13 @@ const filename = (header) =>
 
 $("form").onsubmit = async (event) => {
   event.preventDefault();
-  if (!current.info || current.url !== link.value.trim()) return lookup(true);
+  const { url, info } = current; // these can change while the download runs
+  if (!info || url !== link.value.trim()) return lookup();
   const [a, b] = range();
-  const whole = current.info.duration ?? Infinity;
   const body = {
-    url: current.url,
-    start: a > 0 ? a : null, // the full video needs no trimming
-    end: b < whole ? b : null,
+    url,
+    start: a || null, // the full video needs no trimming
+    end: b < tenths(info.duration ?? Infinity) - 0.1 ? b : null, // the handles move in steps of 0.1
     preset: preset(),
     height: preset() === "mp4" ? Number(quality.value) || null : null,
   };
@@ -126,11 +131,11 @@ $("form").onsubmit = async (event) => {
   try {
     const response = await api("/api/download", body);
     const name = filename(response.headers.get("Content-Disposition") ?? "") || "clipgrab";
-    const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(await response.blob()), download: name });
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+    const file = URL.createObjectURL(await response.blob());
+    Object.assign(document.createElement("a"), { href: file, download: name }).click();
+    setTimeout(() => URL.revokeObjectURL(file), 60_000);
     say(`Saved “${name}”`);
-    remember(current.info);
+    remember(url, info);
   } catch (error) {
     say(error.message, true);
   } finally {
@@ -140,9 +145,9 @@ $("form").onsubmit = async (event) => {
 };
 
 // Recent clips live in this browser's localStorage only.
-function remember({ title, platform, thumbnail }) {
-  const entry = { url: current.url, title, platform, thumbnail, at: Date.now() };
-  const list = [entry, ...recent().filter((item) => item.url !== entry.url)].slice(0, 6);
+function remember(url, { title, platform, thumbnail }) {
+  const entry = { url, title, platform, thumbnail, at: Date.now() };
+  const list = [entry, ...recent().filter((item) => item.url !== url)].slice(0, 6);
   localStorage.setItem(RECENT_KEY, JSON.stringify(list));
   renderRecent();
 }
@@ -161,7 +166,7 @@ function renderRecent() {
   $("recent-list").replaceChildren(
     ...list.map((item) => {
       const row = document.createElement("li");
-      row.innerHTML = '<button type="button"><img alt="" referrerpolicy="no-referrer"><span></span><small></small></button>';
+      row.innerHTML = '<button type="button"><img alt=""><span></span><small></small></button>';
       const button = row.firstChild;
       const [image, title, when] = button.children;
       if (item.thumbnail) image.src = item.thumbnail;
@@ -204,12 +209,16 @@ $("play-clip").onclick = () => {
   playingClip = true;
   player.play();
 };
+player.onloadedmetadata = () => {
+  if (!current.info || current.info.duration || !Number.isFinite(player.duration)) return;
+  setLength((current.info.duration = player.duration));
+};
 player.onpause = () => (playingClip = false);
 player.ontimeupdate = () => {
   if (playingClip && player.currentTime >= range()[1]) player.pause();
 };
 player.onerror = () => (player.hidden = true); // the timeline still works without a preview
-for (const radio of document.querySelectorAll("[name=preset]")) radio.onchange = update;
+$("presets").onchange = update;
 
 // Links can be shared as https://clipgrab.aravarun.in/?url=…
 link.value = new URLSearchParams(location.search).get("url") ?? "";

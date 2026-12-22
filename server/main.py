@@ -7,9 +7,8 @@ from typing import Annotated, Literal
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
-from pydantic import AfterValidator, BaseModel, BeforeValidator, Field, model_validator
+from pydantic import AfterValidator, BaseModel, Field, model_validator
 from starlette.background import BackgroundTask
-from yt_dlp.utils import parse_duration
 
 from .clipper import ClipError, fetch, filename, probe
 from .export import PRESETS, export
@@ -23,19 +22,12 @@ def _link(value: str) -> str:
     value = value.strip()
     if "://" not in value:
         value = f"https://{value}"
-    if not re.match(r"^https?://[^\s/]+\S*$", value):
+    if not re.match(r"https?://[a-z0-9.-]+([/:?#]\S*)?$", value, re.I):
         raise ValueError("Paste a full link, like https://x.com/user/status/123")
     return value
 
 
-def _seconds(value) -> float | None:
-    """Accepts 90, "90", "1:30" or "0:01:30". Empty means no limit."""
-    if value is None or str(value).strip() == "":
-        return None
-    seconds = parse_duration(str(value))
-    if seconds is None:
-        raise ValueError(f"“{value}” isn't a time. Use seconds or m:ss, like 1:30.")
-    return seconds
+Seconds = Annotated[float, Field(ge=0, allow_inf_nan=False)]
 
 
 class Link(BaseModel):
@@ -43,14 +35,14 @@ class Link(BaseModel):
 
 
 class Clip(Link):
-    start: Annotated[float | None, BeforeValidator(_seconds)] = None
-    end: Annotated[float | None, BeforeValidator(_seconds)] = None
+    start: Seconds | None = None
+    end: Seconds | None = None
     preset: Literal["mp4", "gif", "mp3", "small", "vertical"] = "mp4"
-    height: int | None = Field(None, ge=144, le=2160, description="Max height, e.g. 720")
+    height: int | None = Field(None, gt=0, description="Max height, e.g. 720")
 
     @model_validator(mode="after")
     def _start_before_end(self):
-        if self.start is not None and self.end is not None and self.end <= self.start:
+        if self.end is not None and self.end <= (self.start or 0):
             raise ValueError("End time must be after the start time.")
         return self
 
@@ -81,10 +73,8 @@ def info(link: Link):
 def download(clip: Clip):
     """Download the clip, convert it with the chosen preset, send it, then delete its folder."""
     video, info = fetch(clip.url, clip.start, clip.end, clip.height)
-    duration = info.get("duration") or 0
-    seconds = min(clip.end or duration, duration) - (clip.start or 0)
     try:
-        file = export(video, clip.preset, seconds)
+        file = export(video, clip.preset)
     except BaseException:
         shutil.rmtree(video.parent, ignore_errors=True)
         raise
