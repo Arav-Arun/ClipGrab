@@ -82,7 +82,14 @@ def export(clip: Path, preset: str) -> Path:
     if preset != "mp3" and seconds > MAX_SECONDS + 1:  # cuts can run a few frames over
         raise ClipError(f"GIF, Small and 9:16 work on clips up to {MAX_SECONDS} seconds.")
     output = clip.with_name(f"export.{extension}")
-    result = _ffmpeg("-loglevel", "error", "-i", str(clip), *arguments(seconds), str(output))
+    options = [*arguments(seconds), "-y", str(output)]
+    result = _ffmpeg("-loglevel", "error", "-i", str(clip), *options)
+    if "Invalid color space" in result.stderr:
+        # Some X videos carry a colour tag that ffmpeg refuses. Clear it and try again.
+        untagged = clip.with_name("untagged.mp4")
+        _ffmpeg("-i", str(clip), "-c", "copy", "-bsf:v", "h264_metadata=matrix_coefficients=2",
+                str(untagged))  # fmt: skip
+        result = _ffmpeg("-loglevel", "error", "-i", str(untagged), *options)
     if result.returncode != 0:
         if "does not contain any stream" in result.stderr:  # an MP3 of a silent video
             raise ClipError("That video has no sound.")

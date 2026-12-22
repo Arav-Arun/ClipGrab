@@ -22,9 +22,12 @@ def _ffmpeg_on_path():
         return
     folder = Path(tempfile.gettempdir(), "clipgrab-bin")
     folder.mkdir(exist_ok=True)
-    link = folder / "ffmpeg"
-    link.unlink(missing_ok=True)  # an old link may point at a deleted virtualenv
+    # Always relink, as an old link may point at a deleted virtualenv. Renaming a new link into
+    # place is atomic, so servers that start at the same time don't trip over each other.
+    link = folder / f"ffmpeg-{os.getpid()}"
+    link.unlink(missing_ok=True)
     link.symlink_to(imageio_ffmpeg.get_ffmpeg_exe())
+    link.replace(folder / "ffmpeg")
     os.environ["PATH"] = f"{folder}{os.pathsep}{os.environ.get('PATH', '')}"
 
 
